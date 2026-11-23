@@ -1,0 +1,12 @@
+# Binaires et fichiers générés à la compilation
+ocsh
+ocsh.dSYM/
+*.o
+*.out
+
+# Fichiers macOS
+.DS_Store
+
+# Fichiers temporaires de test
+f.txt
+*.tmp

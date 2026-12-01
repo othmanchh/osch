@@ -1,0 +1,40 @@
+#!./ocsh
+# demo.ocsh - Exemple de script ocsh (lancer avec : ./ocsh code/demo.ocsh)
+
+say "=== Variables ==="
+export NOM=ocsh
+say "Bonjour depuis $NOM (PID du shell : $$)"
+
+say "=== Boucle for ==="
+for i in 1 2 3; do
+    say "tour numero $i"
+done
+
+say "=== if / else ==="
+newfile test_demo.txt
+if [ -f test_demo.txt ]; then
+    say "test_demo.txt existe"
+else
+    say "test_demo.txt n'existe pas"
+fi
+
+say "=== Boucle while (compteur) ==="
+export N=0
+while [ $N -lt 3 ]; do
+    say "N = $N"
+    export N=$(expr $N + 1)
+done
+
+say "=== Imbrication if dans for ==="
+for f in test_demo.txt absent.txt; do
+    if [ -f $f ]; then
+        say "$f : present"
+    else
+        say "$f : absent"
+    fi
+done
+
+say "=== Pipe et substitution ==="
+say "Fichiers dans le dossier : $(list -> wc -l)"
+del test_demo.txt
+osinfo

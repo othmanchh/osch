@@ -1,15 +1,16 @@
 # ocsh — Mini-shell en C
 
 Projet Semestriel — Systèmes d'Exploitation  
-Pr. Ilias Tougui — UIR/ESIN
+Pr. Ilias Tougui — UIR/ESIN  
+Projet 3 — ocsh (Challenging)
 
 ---
 
 ## Description
 
-`ocsh` est un mini-shell interactif écrit en C. Il reproduit le fonctionnement de base de Bash en appelant directement les appels système Linux : `fork()`, `execvp()`, `wait()`, `dup2()`, `pipe()` et les signaux.
+`ocsh` est un mini-shell interactif écrit en C. Il reproduit le cœur de Bash en appelant directement les appels système du noyau : `fork()`, `execvp()`, `waitpid()`, `pipe()`, `dup2()`, `open()`, `chdir()`, `sigaction()`, `setpgid()`, `tcsetpgrp()` et `kill()`.
 
-Le shell propose ses propres commandes renommées, des redirections, des pipes, la gestion de l'arrière-plan, l'expansion de variables et un mode script.
+Il propose ses propres commandes renommées (`go`, `say`, `list`, `show`...), le pipe `->`, les redirections, l'arrière-plan `&`, le contrôle des tâches (`jobs`/`fg`/`bg`), les variables, la substitution de commande, un historique persistant, la complétion Tab et un mode script (`if`/`for`/`while`).
 
 ---
 
@@ -18,61 +19,74 @@ Le shell propose ses propres commandes renommées, des redirections, des pipes, 
 ```
 osch-c/
 ├── code/
-│   └── ocsh.c        # Code source principal
-├── Makefile          # Compilation
-├── README.md         # Ce fichier
-└── report.pdf        # Rapport du projet
+│   ├── ocsh.h        # Constantes, variables globales, struct job_t, prototypes
+│   ├── main.c        # Boucle REPL, signaux du shell, historique, .ocshrc
+│   ├── lineedit.c    # Lecture de ligne (termios) : flèches, historique, Tab
+│   ├── parser.c      # Expansion ($VAR, $(...)), découpage en arguments et en "->"
+│   ├── exec.c        # Builtins, alias, redirections, pipes, fork/execvp
+│   ├── jobs.c        # Arrière-plan, SIGCHLD, jobs / fg / bg
+│   ├── script.c      # Mode script : if/else/fi, for, while (imbriqués)
+│   ├── tests.sh      # Tests automatiques (make test, 27 tests)
+│   └── demo.ocsh     # Script d'exemple
+├── Makefile
+├── README.md
+├── report.pdf        # Rapport (2 à 4 pages)
+└── demo.mp4          # Vidéo de démonstration
 ```
 
 ---
 
-## Compilation
+## Compilation et lancement
+
+**Prérequis** : `gcc` et `make`, sous Linux (ou macOS).
 
 ```bash
-make
+make            # compile l'exécutable ./ocsh
+make run        # compile puis lance le shell
+make test       # lance les 27 tests automatiques
+make clean      # supprime ocsh et les fichiers .o
 ```
-
-Cela produit l'exécutable `ocsh` dans le répertoire courant.
-
-Pour nettoyer :
-```bash
-make clean
-```
-
-**Prérequis** : GCC, système Linux ou macOS.
-
----
-
-## Lancement
 
 ### Mode interactif
 
 ```bash
 ./ocsh
+ocsh> info          # aide
+ocsh> quit          # quitter (ou Ctrl+D)
 ```
 
 ### Mode script
 
 ```bash
-./ocsh mon_script.ocsh
+./ocsh code/demo.ocsh
 ```
+
+### Fichiers de configuration
+
+| Fichier | Rôle |
+|---|---|
+| `~/.ocshrc` | Exécuté au démarrage du mode interactif (ex. `export EDITOR=nano`) |
+| `~/.ocsh_history` | Historique conservé entre les sessions (100 dernières commandes) |
 
 ---
 
 ## Commandes intégrées (builtins)
 
+Ces commandes s'exécutent **dans le processus du shell**, sans `fork()`.
+
 | Commande ocsh | Équivalent Bash | Description |
 |---|---|---|
-| `go [rep]` | `cd` | Changer de répertoire |
-| `quit` | `exit` | Quitter le shell |
+| `go [rep]` | `cd` | Changer de répertoire (sans argument : `$HOME`) |
+| `quit [code]` | `exit` | Quitter le shell |
 | `path` | `pwd` | Afficher le répertoire courant |
 | `say [...]` | `echo` | Afficher un message |
 | `info` | `help` | Afficher l'aide |
-| `past` | `history` | Afficher l'historique des commandes |
+| `past` | `history` | Afficher l'historique |
 | `osinfo` | — | Affiche `Systèmes d'Exploitation -- UIR/ESIN` |
-| `export VAR=VAL` | `export` | Définir une variable d'environnement |
-
----
+| `export VAR=VAL` | `export` | Définir une variable d'environnement (`VAR=VAL` seul marche aussi) |
+| `jobs` | `jobs` | Lister les tâches en arrière-plan / stoppées |
+| `fg [%n]` | `fg` | Ramener une tâche au premier plan |
+| `bg [%n]` | `bg` | Relancer en arrière-plan une tâche stoppée (Ctrl+Z) |
 
 ## Alias
 
@@ -88,69 +102,96 @@ make clean
 
 ---
 
-## Redirections et pipes
+## Opérateurs
 
 | Syntaxe | Effet |
 |---|---|
 | `cmd > fichier` | Redirige la sortie (écrase) |
 | `cmd >> fichier` | Redirige la sortie (ajoute) |
 | `cmd < fichier` | Redirige l'entrée |
-| `cmd1 -> cmd2` | Pipe (équivalent de `\|`) |
+| `cmd 2> fichier` | Redirige les erreurs (stderr, écrase) |
+| `cmd 2>> fichier` | Redirige les erreurs (stderr, ajoute) |
+| `cmd > fichier 2>&1` | Envoie sortie et erreurs dans le même fichier |
+| `cmd1 -> cmd2 -> cmd3` | Pipe (équivalent de `\|`), autant de commandes que voulu |
+| `cmd &` | Lance en arrière-plan |
 
----
+## Variables et substitutions
 
-## Fonctionnalités
+| Syntaxe | Valeur |
+|---|---|
+| `$VAR`, `${VAR}` | Variable d'environnement |
+| `$?` | Code de retour de la dernière commande |
+| `$!` | PID du dernier processus en arrière-plan |
+| `$$` | PID du shell |
+| `$(cmd)`, `` `cmd` `` | Sortie de la commande (alias et `->` acceptés) |
 
-- **Variables** : `$VAR`, `${VAR}`, `$?` (code retour), `$!` (PID arrière-plan)
-- **Substitution de commande** : `$(commande)` et `` `commande` ``
-- **Arrière-plan** : `commande &`
-- **Signaux** : Ctrl+C ignoré dans le shell, transmis aux processus fils. Les zombies sont évités avec `SIGCHLD`.
-- **Fichier de config** : `.ocshrc` dans le répertoire HOME, chargé au démarrage
-- **Mode script** : supporte `if/fi`, `else`, `for/done`, `while/done`
-- **Historique** : mémorise les 100 dernières commandes
+`'...'` : texte littéral, sans expansion. `"..."` : les espaces sont gardés et `$VAR` est remplacé.
 
----
+## Clavier (mode interactif)
 
-## Exemples de la soutenance
+| Touche | Action |
+|---|---|
+| Tab | Complétion des commandes et des noms de fichiers |
+| Haut / Bas | Naviguer dans l'historique |
+| Ctrl+C | Interrompre la commande au premier plan (le shell, lui, survit) |
+| Ctrl+Z | Stopper la commande au premier plan (reprise avec `fg` / `bg`) |
+| Ctrl+D | Quitter (sur une ligne vide) |
+| Ctrl+A / Ctrl+E / Ctrl+U / Ctrl+L | Début / fin de ligne / effacer la ligne / effacer l'écran |
 
-```bash
-# Lister le répertoire
-list
+## Mode script
 
-# Changer de répertoire et afficher le chemin
-go ..
-path
+```sh
+for i in 1 2 3; do
+    say "tour $i"
+done
 
-# Rediriger la sortie et afficher le fichier
-say hello > f.txt
-show f.txt
+if [ -f f.txt ]; then
+    say "f.txt existe"
+else
+    say "absent"
+fi
 
-# Pipe : compter les lignes
-show f.txt -> wc -l
-
-# Processus en arrière-plan
-sleep 10 &
-ps
-
-# Infos du cours
-osinfo
+export N=0
+while [ $N -lt 3 ]; do
+    export N=$(expr $N + 1)
+done
 ```
 
----
-
-## Concepts utilisés (TP)
-
-- **TP03** : compilation GCC, commandes internes/externes
-- **TP04** : `fork()`, `execvp()`, `wait()`, `waitpid()`, signaux
-- **TP02** : redirections (`>`/`>>`/`<`), pipes
-- **TP07** : fichiers et permissions avec `open()`, `dup2()`, `close()`
+Une condition est une commande ordinaire : elle est vraie si son code de retour vaut 0. Les blocs peuvent être imbriqués.
 
 ---
 
-## Enregistrement de la démo (`demo.mp4`)
+## Démo de la soutenance
 
-1. Ouvrir un terminal, lancer `./ocsh`
-2. Allumer la caméra
-3. Exécuter les commandes de la section *Exemples de la soutenance*
-4. Expliquer brièvement le code pendant la démo
-5. Enregistrer la vidéo (OBS, QuickTime ou tout autre outil)
+```bash
+ocsh> list
+ocsh> go ..
+ocsh> path
+ocsh> say hello > f.txt
+ocsh> show f.txt
+ocsh> show f.txt -> wc -l
+ocsh> sleep 10 &
+ocsh> ps
+ocsh> osinfo
+```
+
+Pour aller plus loin : `sleep 30` puis Ctrl+Z, `jobs`, `bg`, `fg` ; `say $(list -> wc -l)` ; `./ocsh code/demo.ocsh`.
+
+---
+
+## Concepts du cours illustrés
+
+- **Programme vs processus, fork/exec/wait** : `exec.c` (`executer_pipeline`)
+- **Pourquoi `go` est un builtin** : `chdir()` ne change que le processus appelant (`exec.c`, `executer_builtin`)
+- **Redirections et descripteurs 0/1/2** : `open()` + `dup2()`, `2>`, `2>&1` (`exec.c`, `appliquer_redirections`)
+- **Pipe comme IPC** : N−1 `pipe()` pour N commandes (`exec.c`)
+- **Signaux, zombies, orphelins** : gestionnaire `SIGCHLD`, groupes de processus, `tcsetpgrp` (`jobs.c`, `main.c`)
+- **Frontière user / kernel** : chaque appel ci-dessus est un appel système
+
+Les détails se trouvent dans `report.pdf`.
+
+---
+
+## Auteurs
+
+Groupe : *(noms des membres du groupe)*
